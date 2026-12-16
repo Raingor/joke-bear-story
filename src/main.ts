@@ -8,12 +8,14 @@ import {
 } from './engine';
 import { chapters, endings, items, memories, nodes, type ChapterId, type PuzzleId, type EndingId } from './story';
 import './style.css';
+import { awardGamePoints, mountPointsPanel } from './points';
 
 const SAVE_KEY = 'joke-bear-story-save-v1';
 const ENDINGS_KEY = 'joke-bear-story-endings-v1';
 const SOUND_KEY = 'joke-bear-story-sound-v1';
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
+mountPointsPanel('小熊故事');
 let state: GameState = loadGame() || newGame();
 let moment: BearMoment = storyMoment(state);
 let endingIds = loadEndings();
@@ -254,7 +256,10 @@ function finalContent(): string {
 function render(): void {
   const node = nodes[state.node];
   const unlockedEnding = node.final && state.ending && !endingIds.includes(state.ending);
-  if (unlockedEnding) endingIds.push(state.ending!);
+  if (unlockedEnding) {
+    endingIds.push(state.ending!);
+    awardGamePoints('joke-bear-story', state.ending!);
+  }
   const chapter = chapters[chapterIndex(node.chapter)];
   const continueAllowed = canContinue(state);
   const puzzleSolved = node.puzzle ? state.solved.includes(node.puzzle) : true;
