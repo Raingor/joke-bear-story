@@ -1,11 +1,12 @@
 import { icon } from './icons';
+import { collect, parseCollection } from './collection';
 import { sceneArt } from './scenes';
 import { actorPosition, bearSprite, clickMoment, storyMoment, type BearMoment } from './performances';
 import {
   advance, canContinue, choose, inspect, mailDestinations,
   newGame, parseSave, pickEnding, solve, validPuzzle, type GameState,
 } from './engine';
-import { chapters, endings, items, memories, nodes, type ChapterId, type PuzzleId } from './story';
+import { chapters, endings, items, memories, nodes, type ChapterId, type PuzzleId, type EndingId } from './story';
 import './style.css';
 
 const SAVE_KEY = 'joke-bear-story-save-v1';
@@ -16,6 +17,8 @@ const app = document.querySelector<HTMLDivElement>('#app')!;
 let state: GameState = loadGame() || newGame();
 let moment: BearMoment = storyMoment(state);
 let endingIds = loadEndings();
+let collection = collect(parseCollection(localStorage.getItem('joke-bear-collection-v1')), state);
+let viewedEnding: EndingId | null = null;
 let sound = localStorage.getItem(SOUND_KEY) !== 'off';
 let focusReturn: string | null = null;
 let sheetOpen = false;
@@ -44,6 +47,8 @@ function loadEndings(): string[] {
 }
 
 function save(): void {
+  collection = collect(collection, state);
+  localStorage.setItem('joke-bear-collection-v1', JSON.stringify(collection));
   localStorage.setItem(SAVE_KEY, JSON.stringify(state));
   localStorage.setItem(ENDINGS_KEY, JSON.stringify(endingIds));
 }
@@ -248,6 +253,8 @@ function finalContent(): string {
 
 function render(): void {
   const node = nodes[state.node];
+  const unlockedEnding = node.final && state.ending && !endingIds.includes(state.ending);
+  if (unlockedEnding) endingIds.push(state.ending!);
   const chapter = chapters[chapterIndex(node.chapter)];
   const continueAllowed = canContinue(state);
   const puzzleSolved = node.puzzle ? state.solved.includes(node.puzzle) : true;
@@ -283,29 +290,27 @@ function render(): void {
   </div>`;
   bind();
   save();
-  requestAnimationFrame(() => {
-    if (node.final && !endingIds.includes(state.ending!)) {
-      endingIds.push(state.ending!);
-      save();
-      chime();
-    }
-  });
+  if (unlockedEnding) chime();
 }
 
 function journalSheet(): string {
+  collection = collect(collection, state);
+  const recalled = viewedEnding ? endings[viewedEnding] : null;
   return `<div class="sheet-backdrop" data-action="close-journal"></div>
   <section class="journal-sheet" role="dialog" aria-modal="true" aria-labelledby="journal-title" tabindex="-1">
     <div class="sheet-head"><div><p class="eyebrow">TODAY'S LITTLE THINGS</p><h2 id="journal-title">今天的小小收藏</h2></div><button type="button" class="icon-button" data-action="close-journal" aria-label="關閉收藏">${icon('close')}</button></div>
     <div class="journal-grid">
-      <section aria-labelledby="memories-title"><h3 id="memories-title">回憶 ${state.memories.length} / 5</h3><ul class="memory-list">${Object.entries(memories).map(([id, memory]) => {
-        const found = state.memories.includes(id as keyof typeof memories);
+      <section aria-labelledby="memories-title"><h3 id="memories-title">累積回憶 ${collection.memories.length} / 5</h3><ul class="memory-list">${Object.entries(memories).map(([id, memory]) => {
+        const found = collection.memories.includes(id as keyof typeof memories);
         return `<li class="${found ? 'found' : 'locked'}">${icon(found ? memory.icon : 'question')}<span><strong>${found ? memory.name : '還沒遇見'}</strong><small>${found ? memory.description : '繼續往前走，就會慢慢遇見。'}</small></span></li>`;
       }).join('')}</ul></section>
       <section aria-labelledby="endings-title"><h3 id="endings-title">結局 ${endingIds.length} / 4</h3><ul class="ending-list">${Object.entries(endings).map(([id, ending]) => {
         const found = endingIds.includes(id);
-        return `<li class="${found ? 'found' : 'locked'}">${icon(found ? ending.icon : 'question')}<span><strong>${found ? ending.title : '？？？'}</strong><small>${found ? ending.subtitle : '換一種心情，也許會走到。'}</small></span></li>`;
+        return `<li class="${found ? 'found' : 'locked'}">${icon(found ? ending.icon : 'question')}<span><strong>${found ? ending.title : '？？？'}</strong><small>${found ? ending.subtitle : '換一種心情，也許會走到。'}</small>${found ? `<button type="button" class="text-button" data-action="revisit" data-ending="${id}">回看結局</button>` : ''}</span></li>`;
       }).join('')}</ul></section>
     </div>
+    ${recalled ? `<section class="ending-card" aria-live="polite"><h3>${recalled.title}</h3><p>${recalled.subtitle}</p><p>${displayText(recalled.text)}</p><p>只回看已收集的結局，不改變目前進度。</p></section>` : ''}
+    ${collection.checkpoint ? '<button type="button" class="secondary-button" data-action="replay-branch">從最近的最後選擇重走分支</button><p>沿用當時的溫柔、勇氣與回憶，不保證解鎖所有結局；累積收藏不會清除。</p>' : '<p>走到最後選擇後，即可保存分支起點。舊結局仍可回看。</p>'}
     <div class="sheet-foot"><span>${icon('heart')} 溫柔 ${state.warmth}</span><span>${icon('star')} 勇氣 ${state.courage}</span><button type="button" class="text-button" data-action="restart">重新開始今天</button></div>
   </section>`;
 }
@@ -335,6 +340,20 @@ function bind(): void {
 function action(name: string, element: HTMLElement): void {
   const data: Record<string, string | undefined> = { ...element.dataset };
   switch (name) {
+    case 'revisit': {
+      const ending = element.dataset.ending;
+      if (!ending || !endingIds.includes(ending) || !Object.hasOwn(endings, ending)) return;
+      viewedEnding = ending as EndingId;
+      break;
+    }
+    case 'replay-branch':
+      if (!collection.checkpoint || !confirm('要回到最近保存的最後選擇嗎？目前進度將被替換，累積收藏會保留。')) return;
+      state = structuredClone(collection.checkpoint);
+      viewedEnding = null;
+      sheetOpen = false;
+      helpOpen = false;
+      activePuzzle = null;
+      break;
     case 'continue':
       if (!canContinue(state)) return;
       state = advance(state);
@@ -448,8 +467,10 @@ function action(name: string, element: HTMLElement): void {
       sheetOpen = true;
       break;
     case 'restart':
-      if (confirm('要重新開始今天嗎？這次的選擇會保留在回憶裡。')) {
+      if (confirm('要重新開始今天嗎？累積回憶與已解鎖結局會保留。')) {
+        save();
         state = newGame();
+        viewedEnding = null;
         sheetOpen = false;
         helpOpen = false;
         activePuzzle = null;

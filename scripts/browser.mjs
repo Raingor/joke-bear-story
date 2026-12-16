@@ -147,6 +147,14 @@ try {
     await tap(page, '[data-action="ending-journal"]', touch);
     check(`${label}: journal opens with four ending slots`, await page.locator('.ending-list li').count() === 4);
     check(`${label}: collected ending is unlocked`, await page.locator('.ending-list li.found').count() >= 1);
+    const savedBeforeRecall = await page.evaluate(() => JSON.stringify(Object.fromEntries(Object.entries(localStorage))));
+    await tap(page, '.ending-list li.found [data-action="revisit"]', touch);
+    check(`${label}: unlocked ending opens for review`, await page.locator('.journal-sheet .ending-card h3').isVisible());
+    check(`${label}: review leaves active save unchanged`, await page.evaluate(() => JSON.stringify(Object.fromEntries(Object.entries(localStorage)))) === savedBeforeRecall);
+    page.once('dialog', dialog => dialog.accept());
+    await tap(page, '[data-action="replay-branch"]', touch);
+    check(`${label}: saved last-choice branch can be replayed`, await page.locator('[data-choice]').count() === 3);
+    check(`${label}: branch replay keeps all collected memories`, await page.evaluate(() => JSON.parse(localStorage.getItem('joke-bear-collection-v1') || '{}').memories.length) === 5);
     await page.screenshot({ path: `${out}/${label}-journal.png`, fullPage: true, animations: 'disabled' });
     await page.keyboard.press('Escape');
     check(`${label}: Escape closes the journal`, await page.locator('.journal-sheet').count() === 0);
